@@ -1,8 +1,12 @@
 // §HEADER — Order Preview Worker
-// skills: ecommoda-worker-builder v3.9.2 · ecommoda-constants v6.5.0 · shopify-graphql-helper v3.4.0 · ecommoda-order-lifecycle — 27-12-2026
+// skills: ecommoda-worker-builder v4.6.1 · ecommoda-constants v6.5.0 · shopify-graphql-helper v3.4.0 · ecommoda-order-lifecycle — 28-12-2026
+// v1.2.0 (28-12-2026) — worker-builder v4.6.1: حارس WORKER_SECRET الغايب (500 بدل 401) · الطبقة ٥ (LOG_REGISTRY
+//   في writeLog — مفيش رفض كتابة أبدًا) · get_logs: parseInt بحراسة + sortBy/sortDir · diag: اسم الـ Custom App
+//   والـ API version الفعلي + throttleStatus/actualQueryCost (مفاتيح جديدة في نفس شكل الكائن) · SHOPIFY_API_VERSION ثابت واحد.
 // v1.1.0 (27-12-2026) — Shopify Admin API 2026-01 → 2026-10 (رقم الإصدار في shopifyGQL بس — 4 مستندات اتفحصت على 2026-10، كلها سليمة)
 const TOOL_NAME = 'order_preview';
-const TOOL_VERSION = '1.1.0';
+const TOOL_VERSION = '1.2.0';
+const SHOPIFY_API_VERSION = '2026-10'; // ← ecommoda-constants §1 · مصدر واحد لـ shopifyGQL ولـ diag
 const AUTH_APPS = new Set([TOOL_NAME]);
 function resolveAuthTool(appId) { return AUTH_APPS.has(appId) ? appId : TOOL_NAME; }
 
@@ -58,7 +62,7 @@ async function shopifyGQL(env, token, query, variables = {}, opName = 'shopify',
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     let resp, text;
     try {
-      resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/2026-10/graphql.json`, {
+      resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
         method:  'POST',
         headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
         body:    JSON.stringify({ query, variables }),
@@ -107,6 +111,90 @@ async function shopifyGQL(env, token, query, variables = {}, opName = 'shopify',
     return data;
   }
   throw lastErr || new Error(`${opName}: unknown failure`);
+}
+
+// ─── §DIAG::shopifyApp — منسوخة من worker-builder templates/worker-skeleton.js (Step 5A ⑨) ───
+// ① أنهي Custom App الـ Worker واخد منه صلاحياته ② الإصدار المطلوب ↔ اللي شوبيفاي نفّذت بيه فعلًا.
+// مستقلة بنداءها: مابتحتاجش تعديل في `shopifyGQL`، ومابترميش — الفشل سطر أحمر لوحده.
+async function diagShopifyApp(env, token, apiVersion) {
+  const A = 'تطبيق شوبيفاي (Custom App)', V = 'شوبيفاي API version';
+  try {
+    const resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/${apiVersion}/graphql.json`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
+      body: JSON.stringify({ query: '{ currentAppInstallation { app { title apiKey } } }' }),
+    });
+    const served = resp.headers.get('X-Shopify-API-Version');
+    const version = {
+      ok: served === apiVersion, label: V,
+      detail: served
+        ? `المطلوب ${apiVersion} · الفعلي ${served}` + (served === apiVersion ? '' : ' — الأداة شغّالة على إصدار غير المكتوب في الكود')
+        : `المطلوب ${apiVersion} · شوبيفاي ما رجّعتش الهيدر X-Shopify-API-Version`,
+    };
+    const data = await resp.json().catch(() => null);
+    const app = data?.data?.currentAppInstallation?.app;
+    const why = data?.errors?.map?.(e => e.message).join(' | ') || `HTTP ${resp.status}`;
+    return [
+      { ok: !!app?.title, label: A, detail: app?.title ? `${app.title} · Client ID ${app.apiKey}` : `تعذّر — ${why}` },
+      version,
+    ];
+  } catch (e) {
+    return [{ ok: false, label: A, detail: e.message }, { ok: false, label: V, detail: `المطلوب ${apiVersion} · ${e.message}` }];
+  }
+}
+
+// ════════════════════════════════════════════════════════════
+// §LOG-REG — الحارس الديناميكي لقيم اللوج (الطبقة ٥ · worker-builder Step 7-ج)
+// ════════════════════════════════════════════════════════════
+// قطعة الأداة دي بس من log-values.json اللي جنبها — بتتحدّث معاه في نفس الـ
+// commit. `resolveAuthTool()` هنا دايمًا بترجع TOOL_NAME (AUTH_APPS فيها اسم
+// واحد)، فمفيش قيمة tool تانية ممكن تتكتب من الكود ده فعليًا.
+// ⛔ مفيش رفض كتابة أبدًا — قيمة مش مسجّلة بتتكتب عادي + `extra._unregistered`
+//    + UPSERT صامت في `log_value_alerts` بعد الكتابة.
+const LOG_REGISTRY = {
+  [TOOL_NAME]: new Set(['login', 'logout']),
+};
+
+const isRegisteredLogValue = (tool, type) => !!LOG_REGISTRY[tool]?.has(type);
+
+// UPSERT على (source_tool, tool, type) — صف واحد لكل قيمة، hits بيعدّ.
+const LOG_ALERT_SQL = `
+  INSERT INTO log_value_alerts
+    (source_tool, tool, type, first_seen, last_seen, hits,
+     worker_version, sample_order_name, sample_employee, sample_notes)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(source_tool, tool, type) DO UPDATE SET
+    last_seen         = excluded.last_seen,
+    hits              = log_value_alerts.hits + excluded.hits,
+    worker_version    = excluded.worker_version,
+    sample_order_name = excluded.sample_order_name,
+    sample_employee   = excluded.sample_employee,
+    sample_notes      = excluded.sample_notes,
+    status            = CASE WHEN log_value_alerts.status = 'ignored'
+                             THEN 'ignored' ELSE 'open' END
+`;
+
+// فشل التنبيه ممنوع يأثر على أي حاجة — try/catch صامت. بتجمّع التكرار جوّه
+// نفس الدفعة في صف واحد (hits) قبل ما تكتب.
+async function noteUnregisteredLogValues(db, entries) {
+  const byPair = new Map();
+  for (const e of entries) {
+    const key = `${e.tool}\u0000${e.type}`;
+    const acc = byPair.get(key);
+    if (acc) { acc.hits++; continue; }
+    byPair.set(key, { entry: e, hits: 1 });
+  }
+  const now = new Date().toISOString();
+  for (const { entry, hits } of byPair.values()) {
+    try {
+      await db.prepare(LOG_ALERT_SQL).bind(
+        TOOL_NAME, entry.tool ?? '(بدون tool)', entry.type ?? '(بدون type)',
+        now, now, hits, TOOL_VERSION ?? null,
+        entry.orderName ?? null, entry.employee ?? null,
+        entry.notes ? String(entry.notes).slice(0, 200) : null,
+      ).run();
+    } catch (e) { /* متعمّد: التنبيه فهرس، وفشله أهون من تعطيل الأداة */ }
+  }
 }
 
 
@@ -183,6 +271,12 @@ async function registerPin(db, username, pin) {
  * Only tool and type are required. All other fields optional (null if not provided).
  */
 async function writeLog(db, entry) {
+  // §LOG-REG — مفيش رفض كتابة أبدًا: الصف بيتكتب + علامة لو الزوج (tool,type) مش مسجّل.
+  const unregistered = !isRegisteredLogValue(entry.tool, entry.type);
+  const extra = unregistered
+    ? { ...(entry.extra || {}), _unregistered: true }
+    : entry.extra;
+
   await db.prepare(`
     INSERT INTO logs
       (timestamp, tool, type, employee, order_id, order_name,
@@ -201,8 +295,10 @@ async function writeLog(db, entry) {
     entry.valueBefore  ?? null,
     entry.valueAfter   ?? null,
     entry.notes        ?? null,
-    entry.extra ? JSON.stringify(entry.extra) : null
+    extra ? JSON.stringify(extra) : null
   ).run();
+
+  if (unregistered) await noteUnregisteredLogValues(db, [entry]);   // بعد الكتابة، مش قبلها
 }
 
 const LOG_EXPORT_MAX = 2000;   // سقف التصدير — بيرجع للواجهة كـ `cap`
@@ -437,6 +533,10 @@ export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS')
       return new Response(null, { status: 204, headers: getCORS(request) });
+    // حارس السر الغايب — قبل فحص الـ auth بالظبط (worker-builder Step 8).
+    // من غيره السر الناقص (إضافة من غير Promote · مسح بالغلط · Worker شبح) بيبان «401» بلا سبب.
+    if (typeof env.WORKER_SECRET !== 'string' || !env.WORKER_SECRET.trim())
+      return json({ ok: false, error: 'WORKER_SECRET غير مضبوط على الـ Worker', step: 'env' }, 500, request);
     const authHeader = request.headers.get('Authorization');
     if (!env.WORKER_SECRET || authHeader !== `Bearer ${env.WORKER_SECRET}`)
       return json({ ok: false, error: 'Unauthorized' }, 401, request);
@@ -515,13 +615,20 @@ if (action === 'log_logout') {
 
 // ── get_logs — GET with optional filters ──────────────────────
 if (action === 'get_logs') {
+  // 🔴 parseInt('abc') → NaN · Math.min(NaN,100) → NaN → بيوصل لـ D1 كـ bind ويرجّع خطأ غامض.
+  //    الافتراضي الفعلي ما اتغيّرش: '200' كانت بتتقص لـ 100 جوّه getLogs، فبقت 100 صريحة.
+  const limitRaw  = parseInt(url.searchParams.get('limit')  || '100', 10);
+  const offsetRaw = parseInt(url.searchParams.get('offset') || '0',   10);
   const entries = await getLogs(env.DB, {
     tool:     url.searchParams.get('tool')     || TOOL_NAME,
     employee: url.searchParams.get('employee') || null,
     type:     url.searchParams.get('type')     || null,
     search:   url.searchParams.get('search')   || null,
-    limit:    parseInt(url.searchParams.get('limit')  || '200'),
-    offset:   parseInt(url.searchParams.get('offset') || '0'),
+    limit:    Number.isFinite(limitRaw)  ? Math.min(Math.max(limitRaw, 1), 100) : 100,
+    offset:   Number.isFinite(offsetRaw) ? Math.max(offsetRaw, 0) : 0,
+    // ترتيب server-side بقايمة مقفولة (orderByClause) — من غيرهم: timestamp DESC زي الأول.
+    sortBy:   url.searchParams.get('sortBy'),
+    sortDir:  url.searchParams.get('sortDir'),
   });
   return json({ ok: true, entries }, 200, request);
 }
@@ -544,8 +651,20 @@ if (action === 'get_employees') {
         const scopes = await shopifyGQL(env, token,
           'query OrderPreviewScopes { currentAppInstallation { accessScopes { handle } } }', {}, 'diag_scopes');
         const names = scopes.data.currentAppInstallation?.accessScopes?.map(s => s.handle) || [];
+        // ⚠️ شكل الكائن القديم اتساب زي ما هو (تغيير الشكل = تغيير عقد · ⑨) — المفاتيح الجديدة نص:
+        //    سطر فاشل بيبدأ بـ `FAILED:` (❌ في العرض الموحّد)، والباقي معلومة (ℹ️).
+        const [app, ver] = await diagShopifyApp(env, token, SHOPIFY_API_VERSION);
+        const t = _lastThrottle, q = _lastQueryCost;
         return json({ ok: true, read_orders: names.includes('read_orders'),
-          read_all_orders: names.includes('read_all_orders') }, 200, request);
+          read_all_orders: names.includes('read_all_orders'),
+          shopifyApp:        (app.ok ? '' : 'FAILED: ') + app.detail,
+          shopifyApiVersion: (ver.ok ? '' : 'FAILED: ') + ver.detail,
+          // ⑮ — بندين منفصلين: الرصيد المتبقي ≠ تكلفة آخر نداء (نداء الصلاحيات اللي فوق)
+          throttleStatus:  t ? `${t.currentlyAvailable ?? '—'} من ${t.maximumAvailable ?? '—'} · استرجاع ${t.restoreRate ?? '—'}/ث`
+                             : 'مفيش قراءة — شوبيفاي ما رجّعتش extensions.cost',
+          actualQueryCost: q ? `${q.op}: فعلي ${q.actual ?? '—'} · مطلوب ${q.requested ?? '—'}`
+                             : 'مفيش قراءة — شوبيفاي ما رجّعتش extensions.cost',
+        }, 200, request);
       }
       if (action === 'lookup_order') {
         if (request.method !== 'POST') return json({ ok: false, error: 'POST required' }, 405, request);
