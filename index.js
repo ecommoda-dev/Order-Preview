@@ -1,7 +1,8 @@
 // §HEADER — Order Preview Worker
-// skills: ecommoda-worker-builder v3.9.2 · ecommoda-constants v4.0.0 · shopify-graphql-helper · ecommoda-order-lifecycle
+// skills: ecommoda-worker-builder v3.9.2 · ecommoda-constants v6.5.0 · shopify-graphql-helper v3.4.0 · ecommoda-order-lifecycle — 27-12-2026
+// v1.1.0 (27-12-2026) — Shopify Admin API 2026-01 → 2026-10 (رقم الإصدار في shopifyGQL بس — 4 مستندات اتفحصت على 2026-10، كلها سليمة)
 const TOOL_NAME = 'order_preview';
-const TOOL_VERSION = '1.0.0';
+const TOOL_VERSION = '1.1.0';
 const AUTH_APPS = new Set([TOOL_NAME]);
 function resolveAuthTool(appId) { return AUTH_APPS.has(appId) ? appId : TOOL_NAME; }
 
@@ -57,7 +58,7 @@ async function shopifyGQL(env, token, query, variables = {}, opName = 'shopify',
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     let resp, text;
     try {
-      resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/2026-01/graphql.json`, {
+      resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/2026-10/graphql.json`, {
         method:  'POST',
         headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
         body:    JSON.stringify({ query, variables }),
