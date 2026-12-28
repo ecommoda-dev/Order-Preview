@@ -1,6 +1,6 @@
 # Order-Preview — معاينة الطلب (`order-preview-worker`)
 
-**الإصدار:** Worker `1.2.0` (`TOOL_VERSION` في `index.js`) · الواجهة `v1.0.0` (`index.html`)
+**الإصدار:** Worker `1.2.0` (`TOOL_VERSION` في `index.js`) · الواجهة `v1.1.0` (`index.html`)
 **الأداة:** قراءة بس — الموظف بيكتب رقم الطلب، والـ Worker بيجيب تفاصيله من شوبيفاي (الحالة · العميل ·
 العنوان · المنتجات · الشحنات · ميتافيلدات `manual_status`/`status_2_r_e`/`zone`/`courier`).
 **صفر كتابة على شوبيفاي.** الكتابة الوحيدة في D1 صفوف `login`/`logout`.
@@ -34,6 +34,7 @@ type : login · logout        ← بس (log-values.json + LOG_REGISTRY في inde
 | المهارة | الإصدار وقت آخر تعديل |
 |---|---|
 | ecommoda-worker-builder | v4.6.1 |
+| ecommoda-html-builder | v10.7.0 (الواجهة `index.html` v1.1.0) |
 | ecommoda-constants | v6.5.0 (§1 API Version فقط — باقي البنود ماتراجعتش) |
 | shopify-graphql-helper | v3.4.0 (بنود ترقية 2026-10 فقط §1B — باقي البنود ماتراجعتش) |
 
@@ -45,4 +46,8 @@ node check-log-values.mjs    # لازم exit 0 قبل أي تسليم (CHECK_VER
 ```
 ⚠️ مفيش اختبارات آلية في الريبو. ما اتجرّبش على D1 ولا شوبيفاي حقيقيين — `?action=diag` بعد النشر هو الفحص الفعلي.
 
-آخر تحديث: 28-12-2026 — v1.2.0 (`worker-builder` v4.6.1: حارس `WORKER_SECRET` الغايب · الطبقة ٥ في `writeLog` · `get_logs` بـ`parseInt` محروس و`sortBy`/`sortDir` · `diag` بسطرين التطبيق والإصدار و`queryCost` · ثابت `SHOPIFY_API_VERSION` واحد · `check-log-values.mjs` v3.2). السابق: 27-12-2026 — v1.1.0 (ترقية Shopify Admin API 2026-01 → 2026-10).
+الواجهة v1.1.0 (28-12-2026، `html-builder` v10.7.0 — صفر تعديل في الـ Worker): الخروج التلقائي (#52) · فحص النظام
+الموحّد في الإعدادات (`diag` بيرجّع كائن مسطّح فالواجهة بتلفّه في `checks`) · نافذة الإعدادات (#54) · مهلة `apiRequest` ·
+شاشة الدخول (#58/#59) · `toast-warning` · `#4b5563` · صيغة التاريخ الموحّدة. جدول المنتجات ملخص صغير (مش جدول بيانات) فمش على `EcoTable`.
+
+آخر تحديث: 28-12-2026 — الواجهة v1.1.0 (`html-builder` v10.7.0). السابق: 28-12-2026 — Worker v1.2.0 (`worker-builder` v4.6.1: حارس `WORKER_SECRET` الغايب · الطبقة ٥ في `writeLog` · `get_logs` بـ`parseInt` محروس و`sortBy`/`sortDir` · `diag` بسطرين التطبيق والإصدار و`queryCost` · ثابت `SHOPIFY_API_VERSION` واحد · `check-log-values.mjs` v3.2). السابق: 27-12-2026 — v1.1.0 (ترقية Shopify Admin API 2026-01 → 2026-10).
